@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>品番照合アプリ</title>
+<link rel="manifest" href="./manifest.json">
+<script src="./tesseract.min.js"></script>
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js');
+    });
+  }
+</script>
+<style>
+  body { font-family: sans-serif; margin: 0; padding: 16px; background: #f4f6f9; color: #333; }
+  h1 { font-size: 1.2rem; text-align: center; margin-bottom: 8px; }
+  .guide { font-size: 0.85rem; color: #555; text-align: center; margin-bottom: 14px; background: #e0f2fe; padding: 8px; border-radius: 8px; }
+  .csv-status { font-size: 0.75rem; color: #0369a1; text-align: center; margin-top: -8px; margin-bottom: 10px; font-weight: bold; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 14px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+  .btn { display: block; width: 100%; padding: 14px; background: #0066cc; color: #fff; text-align: center; border-radius: 8px; font-weight: bold; cursor: pointer; box-sizing: border-box; font-size: 1rem; border: none; }
+  .btn-next { background: #0284c7; margin-top: 10px; }
+  input[type="file"] { display: none; }
+  .preview-wrap { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
+  .preview { max-width: 48%; max-height: 150px; object-fit: contain; border-radius: 6px; display: none; border: 1px solid #ddd; }
+  .num-input { width: 100%; font-size: 1.8rem; font-weight: bold; text-align: center; letter-spacing: 0.2em; padding: 10px; margin-top: 10px; border: 2px solid #ccc; border-radius: 8px; box-sizing: border-box; }
+  .candidates { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 8px; }
+  .cand-btn { background: #e2e8f0; border: 1px solid #94a3b8; border-radius: 6px; padding: 6px 10px; font-size: 1rem; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+  .cand-btn.checked { background: #dcfce7; border-color: #86efac; color: #166534; }
+  .cand-btn.matched { background: #22c55e; color: #fff; border-color: #16a34a; }
+  .loc-tag { background: #fef08a; color: #854d0e; font-size: 0.8rem; padding: 2px 6px; border-radius: 4px; border: 1px solid #eab308; }
+  .cand-btn.matched .loc-tag { background: #fff; color: #166534; border-color: #fff; }
+  .status { font-size: 0.85rem; color: #666; text-align: center; margin-top: 6px; min-height: 1.2em; font-weight: bold; }
+  .result-box { text-align: center; padding: 20px; border-radius: 12px; font-size: 1.5rem; font-weight: bold; margin-top: 16px; background: #e2e8f0; color: #475569; }
+  .ok { background: #dcfce7; color: #166534; border: 2px solid #22c55e; }
+  .ng { background: #fee2e2; color: #991b1b; border: 2px solid #ef4444; }
+  .reset-btn { width: 100%; padding: 12px; margin-top: 16px; background: #64748b; color: #fff; border: none; border-radius: 8px; font-size: 1rem; font-weight: bold; }
+
+  /* 倉庫レイアウト表示用スタイル */
+  .map-title { font-size: 0.95rem; font-weight: bold; text-align: center; margin-bottom: 6px; color: #1e293b; }
+  .map-info { text-align: center; font-size: 0.9rem; font-weight: bold; color: #0066cc; margin-bottom: 10px; min-height: 1.3em; }
+  .rack-grid { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.85rem; text-align: center; }
+  .rack-grid th { color: #475569; font-weight: bold; padding: 4px 0; }
+  .rack-grid td { border: 1px solid #cbd5e1; height: 26px; background: #f8fafc; color: #334155; font-weight: bold; }
+  .rack-grid td.row-num { border: none; background: transparent; color: #64748b; width: 24px; font-weight: normal; }
+  .rack-grid td.spacer { border: none; background: transparent; width: 14px; }
+  .rack-grid tr.block-gap td { border: none; background: transparent; height: 12px; }
+  .rack-grid td.in-list-cell { background: #e0f2fe; color: #0369a1; }
+  .rack-grid td.target-cell { background: #fef08a; border: 2px solid #ef4444; color: #b91c1c; font-size: 1rem; }
+</style>
+</head>
+<body>
+
+<h1>品番照合</h1>
+<div class="guide">💡 1枚目でリストを撮影後、2枚目を連続で撮影して照合できます</div>
+<div id="csvStatus" class="csv-status">棚データ(parts.csv)読み込み中...</div>
+
+<div class="card">
+  <label class="btn">📷 1枚目（リスト）を撮影
+    <input type="file" id="file1" accept="image/*" capture="environment" onchange="processImage(this, 1)">
+  </label>
+  <div class="preview-wrap">
+    <img id="img1" class="preview" title="元画像">
+    <img id="crop1" class="preview" title="読み取り範囲">
+  </div>
+  <div id="status1" class="status">待機中</div>
+  <input type="tel" id="code1" class="num-input" maxlength="7" placeholder="-------" oninput="manualCheck()">
+  <div id="cand1" class="candidates"></div>
+</div>
+
+<!-- 倉庫レイアウトカード -->
+<div class="card" id="mapCard" style="display:none;">
+  <div class="map-title">📍 倉庫レイアウト（棚・段数）</div>
+  <div id="mapInfo" class="map-info">品番を選択すると場所を表示します</div>
+  <div id="warehouseMap"></div>
+</div>
+
+<div class="card">
+  <label class="btn">📷 2枚目（ラベル）を撮影
+    <input type="file" id="file2" accept="image/*" capture="environment" onchange="processImage(this, 2)">
+  </label>
+  <div class="preview-wrap">
+    <img id="img2" class="preview" title="元画像">
+    <img id="crop2" class="preview" title="読み取り範囲">
+  </div>
+  <div id="status2" class="status">待機中</div>
+  <input type="tel" id="code2" class="num-input" maxlength="7" placeholder="-------" oninput="manualCheck()">
+  <div id="cand2" class="candidates"></div>
+</div>
+
+<div id="result" class="result-box">2つの画像を読み取ってください</div>
+
+<button class="btn btn-next" onclick="nextSecondImage()">🔄 次の2枚目を撮影（1枚目は保持）</button>
+<button class="reset-btn" onclick="resetAll()">すべてリセット（新しいリストへ）</button>
+
+<script>
+// 部品マスターデータ（parts.csvから自動読み込み）
+let PART_LOCATIONS = {};
+
+// 起動時にparts.csvを読み込む
+async function loadPartsCSV() {
+  const statusEl = document.getElementById('csvStatus');
+  try {
+    const response = await fetch('./parts.csv?t=' + Date.now());
+    if (!response.ok) {
+      throw new Error('HTTP ' + response.status);
+    }
+    const text = await response.text();
+    const lines = text.split(/\r?\n/);
+    const map = {};
+    let count = 0;
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      const cols = line.split(',');
+      if (cols.length < 3) continue;
+
+      const part = cols[0].trim().replace(/^["']|["']$/g, '');
+      const rack = cols[1].trim().replace(/^["']|["']$/g, '').toUpperCase();
+      const shelf = cols[2].trim().replace(/^["']|["']$/g, '');
+
+      // 1行目のヘッダー行（Part Numberなど）はスキップ
+      if (i === 0 && isNaN(Number(part))) continue;
+
+      if (part && rack && shelf) {
+        map[part] = { rack: rack, shelf: shelf };
+        count++;
+      }
+    }
+
+    PART_LOCATIONS = map;
+    statusEl.textContent = '棚データ読み込み完了（' + count + '件）';
+    statusEl.style.color = '#166534';
+  } catch (err) {
+    statusEl.textContent = '⚠️ parts.csvが読み込めません（同じフォルダに配置してください）';
+    statusEl.style.color = '#b91c1c';
+  }
+}
+
+window.addEventListener('DOMContentLoaded', loadPartsCSV);
+
+// 倉庫レイアウト定義
+const RACK_BLOCKS = [
+  { cols: [null, null, 'B', 'A'], rows: 6 },
+  { cols: [null, null, 'D', 'C'], rows: 6 },
+  { cols: ['G',  null, 'F', 'E'], rows: 5 },
+  { cols: ['J',  null, 'I', 'H'], rows: 7 }
+];
+
+let list1 = [];
+let list2 = [];
+let checkedSet = new Set();
+
+// レイアウト図の描画とハイライト更新
+function renderWarehouseMap(targetPart) {
+  const mapCard = document.getElementById('mapCard');
+  const mapInfo = document.getElementById('mapInfo');
+  const container = document.getElementById('warehouseMap');
+
+  if (list1.length === 0) {
+    mapCard.style.display = 'none';
+    return;
+  }
+  mapCard.style.display = 'block';
+
+  const loc = targetPart ? PART_LOCATIONS[targetPart] : null;
+  if (loc) {
+    mapInfo.textContent = '品番 ' + targetPart + ' → 棚: ' + loc.rack + ' / 段数: ' + loc.shelf;
+  } else if (targetPart && targetPart.length === 7) {
+    mapInfo.textContent = '品番 ' + targetPart + ' → 棚情報なし（未登録）';
+  } else {
+    mapInfo.textContent = '候補をタップすると棚位置を表示します';
+  }
+
+  const listLocMap = {};
+  list1.forEach(p => {
+    if (PART_LOCATIONS[p]) {
+      listLocMap[PART_LOCATIONS[p].rack] = PART_LOCATIONS[p].shelf;
+    }
+  });
+
+  container.innerHTML = '';
+  const table = document.createElement('table');
+  table.className = 'rack-grid';
+
+  RACK_BLOCKS.forEach((block, bIdx) => {
+    const headTr = document.createElement('tr');
+    const cornerTh = document.createElement('th');
+    cornerTh.style.width = '24px';
+    headTr.appendChild(cornerTh);
+
+    block.cols.forEach(col => {
+      const th = document.createElement('th');
+      if (col !== null) {
+        th.textContent = col;
+      }
+      headTr.appendChild(th);
+    });
+    table.appendChild(headTr);
+
+    for (let r = 1; r <= block.rows; r++) {
+      const tr = document.createElement('tr');
+      const numTd = document.createElement('td');
+      numTd.className = 'row-num';
+      numTd.textContent = r;
+      tr.appendChild(numTd);
+
+      block.cols.forEach(col => {
+        const td = document.createElement('td');
+        if (col === null) {
+          td.className = 'spacer';
+        } else {
+          const cellId = col + r;
+          const isTarget = loc && loc.rack === cellId;
+          const inListShelf = listLocMap[cellId];
+          if (isTarget) {
+            td.className = 'target-cell';
+            td.textContent = loc.shelf;
+          } else if (inListShelf) {
+            td.className = 'in-list-cell';
+            td.textContent = inListShelf;
+          }
+        }
+        tr.appendChild(td);
+      });
+      table.appendChild(tr);
+    }
+
+    if (bIdx < RACK_BLOCKS.length - 1) {
+      const gapTr = document.createElement('tr');
+      gapTr.className = 'block-gap';
+      const gapTd = document.createElement('td');
+      gapTd.colSpan = 5;
+      gapTr.appendChild(gapTd);
+      table.appendChild(gapTr);
+    }
+  });
+
+  container.appendChild(table);
+}
+
+function preprocessImage(file, num) {
+  return new Promise((resolve) => {
+const img = new Image();
+img.onload = () => {
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d');
+const maxDim = 2200;
+const scale = Math.min(3.0, maxDim / Math.max(img.width, img.height));
+const drawW = Math.round(img.width * scale);
+const drawH = Math.round(img.height * scale);
+const pad = 40;
+canvas.width = drawW + pad * 2;
+canvas.height = drawH + pad * 2;
+ctx.fillStyle = '#ffffff';
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+ctx.drawImage(img, pad, pad, drawW, drawH);
+const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+const data = imageData.data;
+const w = canvas.width;
+const h = canvas.height;
+const grayBuf = new Uint8Array(w * h);
+for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+grayBuf[p] = Math.round(data[i] * 0.45 + data[i + 1] * 0.45 + data[i + 2] * 0.1);
+}
+const integral = new Uint32Array((w + 1) * (h + 1));
+for (let y = 0; y < h; y++) {
+let rowSum = 0;
+for (let x = 0; x < w; x++) {
+rowSum += grayBuf[y * w + x];
+integral[(y + 1) * (w + 1) + (x + 1)] = integral[y * (w + 1) + (x + 1)] + rowSum;
+}
+}
+const radius = (num === 2) ? 130 : 25;
+const diffThreshold = (num === 2) ? 18 : 25;
+for (let y = 0; y < h; y++) {
+const y1 = Math.max(0, y - radius);
+const y2 = Math.min(h - 1, y + radius);
+for (let x = 0; x < w; x++) {
+const x1 = Math.max(0, x - radius);
+const x2 = Math.min(w - 1, x + radius);
+const count = (x2 - x1 + 1) * (y2 - y1 + 1);
+const sum = integral[(y2 + 1) * (w + 1) + (x2 + 1)]
+- integral[y1 * (w + 1) + (x2 + 1)]
+- integral[(y2 + 1) * (w + 1) + x1]
++ integral[y1 * (w + 1) + x1];
+const localMean = sum / count;
+const currentVal = grayBuf[y * w + x];
+const binVal = (currentVal < localMean - diffThreshold) ? 0 : 255;
+const idx = (y * w + x) * 4;
+data[idx] = data[idx + 1] = data[idx + 2] = binVal;
+}
+}
+for (let x = pad; x < pad + drawW; x++) {
+let darkCount = 0;
+for (let y = pad; y < pad + drawH; y++) {
+if (data[(y * w + x) * 4] < 100) darkCount++;
+}
+if (darkCount > drawH * 0.75) {
+for (let y = pad; y < pad + drawH; y++) {
+const idx = (y * w + x) * 4;
+data[idx] = data[idx + 1] = data[idx + 2] = 255;
+}
+}
+}
+for (let y = pad; y < pad + drawH; y++) {
+let darkCount = 0;
+for (let x = pad; x < pad + drawW; x++) {
+if (data[(y * w + x) * 4] < 100) darkCount++;
+}
+if (darkCount > drawW * 0.75) {
+for (let x = pad; x < pad + drawW; x++) {
+const idx = (y * w + x) * 4;
+data[idx] = data[idx + 1] = data[idx + 2] = 255;
+}
+}
+}
+if (num === 2) {
+const vLineMap = new Uint8Array(w * h);
+for (let x = pad; x < pad + drawW; x++) {
+let streak = 0;
+for (let y = pad; y < pad + drawH; y++) {
+if (data[(y * w + x) * 4] === 0) {
+streak++;
+} else {
+if (streak >= 70) {
+for (let k = y - streak; k < y; k++) {
+vLineMap[k * w + x] = 1;
+}
+}
+streak = 0;
+}
+}
+}
+for (let y = pad; y < pad + drawH; y++) {
+for (let x = pad; x < pad + drawW; x++) {
+if (vLineMap[y * w + x] === 1) {
+let localBars = 0;
+const xStart = Math.max(pad, x - 30);
+const xEnd = Math.min(pad + drawW - 1, x + 30);
+for (let kx = xStart; kx <= xEnd; kx++) {
+if (vLineMap[y * w + kx] === 1) localBars++;
+}
+if (localBars >= 24) {
+const idx = (y * w + x) * 4;
+data[idx] = data[idx + 1] = data[idx + 2] = 255;
+}
+}
+}
+}
+}
+ctx.putImageData(imageData, 0, 0);
+resolve(canvas.toDataURL('image/png'));
+};
+img.src = URL.createObjectURL(file);
+});
+}
+async function processImage(input, num) {
+const file = input.files[0];
+if (!file) return;
+const imgEl = document.getElementById('img' + num);
+const cropEl = document.getElementById('crop' + num);
+const statusEl = document.getElementById('status' + num);
+const codeEl = document.getElementById('code' + num);
+const candEl = document.getElementById('cand' + num);
+imgEl.src = URL.createObjectURL(file);
+imgEl.style.display = 'block';
+statusEl.textContent = '読み取り中...';
+codeEl.value = '';
+candEl.innerHTML = '';
+if (num === 1) {
+list1 = [];
+checkedSet.clear();
+renderWarehouseMap(null);
+}
+if (num === 2) {
+list2 = [];
+}
+autoMatchCheck();
+try {
+const processedDataUrl = await preprocessImage(file, num);
+cropEl.src = processedDataUrl;
+cropEl.style.display = 'block';
+const worker = await Tesseract.createWorker('eng', 1, {
+workerPath: './worker.min.js',
+langPath: '.',
+corePath: './tesseract-core.wasm.js',
+gzip: false
+});
+const extractCodes = (rawText) => {
+const found = [];
+const lines = rawText.split('\n');
+for (const line of lines) {
+const direct = line.match(/\d+/g) || [];
+direct.forEach(chunk => {
+if (chunk.length === 7) found.push(chunk);
+else if (num === 1 && (chunk.length === 8 || chunk.length === 9)) {
+found.push(chunk.slice(-7));
+}
+});
+const spaced = line.match(/(?:\d\s*){7}/g) || [];
+spaced.forEach(s => {
+const cleaned = s.replace(/\s+/g, '');
+if (cleaned.length === 7) found.push(cleaned);
+});
+}
+return [...new Set(found)];
+};
+let exactSeven = [];
+let allRawChunks = [];
+if (num === 2) {
+await worker.setParameters({
+tessedit_char_whitelist: '0123456789',
+tessedit_pageseg_mode: '11',
+});
+let res = await worker.recognize(processedDataUrl);
+exactSeven = extractCodes(res.data.text);
+allRawChunks = res.data.text.match(/\d+/g) || [];
+if (exactSeven.length === 0) {
+await worker.setParameters({
+tessedit_char_whitelist: '0123456789',
+tessedit_pageseg_mode: '6',
+});
+res = await worker.recognize(processedDataUrl);
+exactSeven = extractCodes(res.data.text);
+allRawChunks = allRawChunks.concat(res.data.text.match(/\d+/g) || []);
+}
+} else {
+await worker.setParameters({
+tessedit_pageseg_mode: '6',
+});
+const res = await worker.recognize(processedDataUrl);
+exactSeven = extractCodes(res.data.text);
+allRawChunks = res.data.text.match(/\d+/g) || [];
+}
+await worker.terminate();
+if (num === 1) list1 = exactSeven;
+if (num === 2) list2 = exactSeven;
+if (exactSeven.length > 0) {
+codeEl.value = exactSeven[0];
+updateStatus(num);
+exactSeven.forEach(val => {
+const btn = document.createElement('button');
+btn.className = 'cand-btn';
+btn.dataset.val = val;
+btn.dataset.num = num;
+const valSpan = document.createElement('span');
+valSpan.className = 'val-text';
+valSpan.textContent = val;
+btn.appendChild(valSpan);
+const loc = PART_LOCATIONS[val];
+if (num === 1 && loc) {
+const locSpan = document.createElement('span');
+locSpan.className = 'loc-tag';
+locSpan.textContent = loc.rack + '-' + loc.shelf;
+btn.appendChild(locSpan);
+}
+btn.onclick = () => {
+codeEl.value = val;
+manualCheck();
+};
+candEl.appendChild(btn);
+});
+if (num === 1) {
+renderWarehouseMap(exactSeven[0]);
+}
+} else {
+const rawDigits = allRawChunks.join(', ');
+statusEl.textContent = '7桁なし (検出: ' + (rawDigits || 'なし') + ')';
+}
+} catch (e) {
+statusEl.textContent = 'エラー詳細: ' + (e.message || e);
+}
+autoMatchCheck();
+}
+function updateStatus(num) {
+const statusEl = document.getElementById('status' + num);
+if (num === 1 && list1.length > 0) {
+statusEl.textContent = list1.length + '件検出（✅ ' + checkedSet.size + ' / ' + list1.length + '件 照合済）';
+} else if (num === 2 && list2.length > 0) {
+statusEl.textContent = list2.length + '件の7桁を検出';
+}
+}
+function refreshBadges() {
+document.querySelectorAll('#cand1 .cand-btn').forEach(b => {
+const val = b.dataset.val;
+const textSpan = b.querySelector('.val-text');
+if (checkedSet.has(val)) {
+b.classList.add('checked');
+if (textSpan) textSpan.textContent = '✅' + val;
+} else {
+b.classList.remove('checked');
+if (textSpan) textSpan.textContent = val;
+}
+});
+updateStatus(1);
+}
+function autoMatchCheck() {
+const code1El = document.getElementById('code1');
+const code2El = document.getElementById('code2');
+document.querySelectorAll('.cand-btn').forEach(b => b.classList.remove('matched'));
+const common = list1.filter(val => list2.includes(val));
+if (common.length > 0) {
+const matchedVal = common[0];
+code1El.value = matchedVal;
+code2El.value = matchedVal;
+checkedSet.add(matchedVal);
+refreshBadges();
+document.querySelectorAll('.cand-btn[data-val="' + matchedVal + '"]').forEach(b => {
+b.classList.add('matched');
+});
+}
+manualCheck();
+}
+function manualCheck() {
+const c1 = document.getElementById('code1').value;
+const c2 = document.getElementById('code2').value;
+const resEl = document.getElementById('result');
+if (list1.length > 0) {
+renderWarehouseMap(c1);
+}
+if (c1.length === 7 && c2.length === 7) {
+if (c1 === c2) {
+resEl.textContent = '⭕ 一致 (OK) : ' + c1;
+resEl.className = 'result-box ok';
+if (list1.includes(c1)) {
+checkedSet.add(c1);
+refreshBadges();
+}
+} else {
+resEl.textContent = '❌ 不一致 (NG)';
+resEl.className = 'result-box ng';
+}
+} else {
+resEl.textContent = '7桁の数字を2つ揃えてください';
+resEl.className = 'result-box';
+}
+}
+function resetItem(n) {
+document.getElementById('file' + n).value = '';
+document.getElementById('img' + n).style.display = 'none';
+document.getElementById('crop' + n).style.display = 'none';
+document.getElementById('status' + n).textContent = '待機中';
+document.getElementById('code' + n).value = '';
+document.getElementById('cand' + n).innerHTML = '';
+}
+function nextSecondImage() {
+list2 = [];
+resetItem(2);
+document.querySelectorAll('.cand-btn').forEach(b => b.classList.remove('matched'));
+document.getElementById('result').textContent = '次の2枚目を撮影してください';
+document.getElementById('result').className = 'result-box';
+document.getElementById('file2').click();
+}
+function resetAll() {
+list1 = [];
+list2 = [];
+checkedSet.clear();
+resetItem(1);
+resetItem(2);
+renderWarehouseMap(null);
+manualCheck();
+}
+</script>
+</body>
+</html>
