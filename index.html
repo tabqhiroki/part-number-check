@@ -162,11 +162,22 @@ function renderWarehouseMap(targetPart) {
 
   const loc = targetPart ? PART_LOCATIONS[targetPart] : null;
 
-  const listLocMap = {};
+  // 同じ棚にある複数の段数をすべて集約（重複排除＆昇順ソート）
+  const rackShelvesSet = {};
   list1.forEach(p => {
-    if (PART_LOCATIONS[p]) {
-      listLocMap[PART_LOCATIONS[p].rack] = PART_LOCATIONS[p].shelf;
+    const info = PART_LOCATIONS[p];
+    if (info) {
+      if (!rackShelvesSet[info.rack]) {
+        rackShelvesSet[info.rack] = new Set();
+      }
+      rackShelvesSet[info.rack].add(String(info.shelf));
     }
+  });
+
+  const listLocMap = {};
+  Object.keys(rackShelvesSet).forEach(rack => {
+    const sorted = Array.from(rackShelvesSet[rack]).sort((a, b) => Number(a) - Number(b));
+    listLocMap[rack] = sorted.join(', ');
   });
 
   container.innerHTML = '';
@@ -218,13 +229,13 @@ function renderWarehouseMap(targetPart) {
         } else {
           const cellId = col + r;
           const isTarget = loc && loc.rack === cellId;
-          const inListShelf = listLocMap[cellId];
+          const shelvesText = listLocMap[cellId];
           if (isTarget) {
             td.className = 'target-cell';
-            td.textContent = loc.shelf;
-          } else if (inListShelf) {
+            td.textContent = shelvesText || loc.shelf;
+          } else if (shelvesText) {
             td.className = 'in-list-cell';
-            td.textContent = inListShelf;
+            td.textContent = shelvesText;
           }
         }
         tr.appendChild(td);
@@ -241,6 +252,10 @@ function renderWarehouseMap(targetPart) {
       table.appendChild(gapTr);
     }
   });
+
+  container.appendChild(table);
+}
+
 
   container.appendChild(table);
 }
