@@ -1,4 +1,4 @@
-const CACHE_NAME = 'serial-check-v2';
+const CACHE_NAME = 'serial-check-v3';
 const ASSETS = [
   './',
   './index.html',
