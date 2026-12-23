@@ -38,13 +38,11 @@
   .reset-btn { width: 100%; padding: 12px; margin-top: 16px; background: #64748b; color: #fff; border: none; border-radius: 8px; font-size: 1rem; font-weight: bold; }
 
   /* 倉庫レイアウト表示用スタイル */
-  .map-title { font-size: 0.95rem; font-weight: bold; text-align: center; margin-bottom: 6px; color: #1e293b; }
-  .map-info { text-align: center; font-size: 0.9rem; font-weight: bold; color: #0066cc; margin-bottom: 10px; min-height: 1.3em; }
   .rack-grid { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.85rem; text-align: center; }
   .rack-grid th { color: #475569; font-weight: bold; padding: 4px 0; }
   .rack-grid td { border: 1px solid #cbd5e1; height: 26px; background: #f8fafc; color: #334155; font-weight: bold; }
-  .rack-grid td.row-num { border: none; background: transparent; color: #64748b; width: 24px; font-weight: normal; }
-  .rack-grid td.spacer { border: none; background: transparent; width: 14px; }
+  .rack-grid td.row-num { border: none; background: transparent; color: #64748b; text-align: right; padding-right: 6px; font-weight: normal; }
+  .rack-grid td.spacer { border: none; background: transparent; }
   .rack-grid tr.block-gap td { border: none; background: transparent; height: 12px; }
   .rack-grid td.in-list-cell { background: #e0f2fe; color: #0369a1; }
   .rack-grid td.target-cell { background: #fef08a; border: 2px solid #ef4444; color: #b91c1c; font-size: 1rem; }
@@ -71,8 +69,6 @@
 
 <!-- 倉庫レイアウトカード -->
 <div class="card" id="mapCard" style="display:none;">
-  <div class="map-title">📍 倉庫レイアウト（棚・段数）</div>
-  <div id="mapInfo" class="map-info">品番を選択すると場所を表示します</div>
   <div id="warehouseMap"></div>
 </div>
 
@@ -141,12 +137,12 @@ async function loadPartsCSV() {
 
 window.addEventListener('DOMContentLoaded', loadPartsCSV);
 
-// 倉庫レイアウト定義
+// 倉庫レイアウト定義（numPos: 行番号を配置する列インデックス）
 const RACK_BLOCKS = [
-  { cols: [null, null, 'B', 'A'], rows: 6 },
-  { cols: [null, null, 'D', 'C'], rows: 6 },
-  { cols: ['G',  null, 'F', 'E'], rows: 5 },
-  { cols: ['J',  null, 'I', 'H'], rows: 7 }
+  { cols: [null, null, 'B', 'A'], rows: 6, numPos: 1 },
+  { cols: [null, null, 'D', 'C'], rows: 6, numPos: 1 },
+  { cols: ['G',  null, 'F', 'E'], rows: 5, numPos: -1 },
+  { cols: ['J',  null, 'I', 'H'], rows: 7, numPos: -1 }
 ];
 
 let list1 = [];
@@ -156,7 +152,6 @@ let checkedSet = new Set();
 // レイアウト図の描画とハイライト更新
 function renderWarehouseMap(targetPart) {
   const mapCard = document.getElementById('mapCard');
-  const mapInfo = document.getElementById('mapInfo');
   const container = document.getElementById('warehouseMap');
 
   if (list1.length === 0) {
@@ -166,13 +161,6 @@ function renderWarehouseMap(targetPart) {
   mapCard.style.display = 'block';
 
   const loc = targetPart ? PART_LOCATIONS[targetPart] : null;
-  if (loc) {
-    mapInfo.textContent = '品番 ' + targetPart + ' → 棚: ' + loc.rack + ' / 段数: ' + loc.shelf;
-  } else if (targetPart && targetPart.length === 7) {
-    mapInfo.textContent = '品番 ' + targetPart + ' → 棚情報なし（未登録）';
-  } else {
-    mapInfo.textContent = '候補をタップすると棚位置を表示します';
-  }
 
   const listLocMap = {};
   list1.forEach(p => {
@@ -185,10 +173,19 @@ function renderWarehouseMap(targetPart) {
   const table = document.createElement('table');
   table.className = 'rack-grid';
 
+  // 列幅の均等調整（左番号列 + 4列）
+  const colgroup = document.createElement('colgroup');
+  const widths = ['24px', '28%', '16%', '28%', '28%'];
+  widths.forEach(w => {
+    const colEl = document.createElement('col');
+    colEl.style.width = w;
+    colgroup.appendChild(colEl);
+  });
+  table.appendChild(colgroup);
+
   RACK_BLOCKS.forEach((block, bIdx) => {
     const headTr = document.createElement('tr');
     const cornerTh = document.createElement('th');
-    cornerTh.style.width = '24px';
     headTr.appendChild(cornerTh);
 
     block.cols.forEach(col => {
@@ -202,15 +199,22 @@ function renderWarehouseMap(targetPart) {
 
     for (let r = 1; r <= block.rows; r++) {
       const tr = document.createElement('tr');
-      const numTd = document.createElement('td');
-      numTd.className = 'row-num';
-      numTd.textContent = r;
-      tr.appendChild(numTd);
+      const leftNumTd = document.createElement('td');
+      leftNumTd.className = 'row-num';
+      if (block.numPos === -1) {
+        leftNumTd.textContent = r;
+      }
+      tr.appendChild(leftNumTd);
 
-      block.cols.forEach(col => {
+      block.cols.forEach((col, cIdx) => {
         const td = document.createElement('td');
         if (col === null) {
-          td.className = 'spacer';
+          if (block.numPos === cIdx) {
+            td.className = 'row-num';
+            td.textContent = r;
+          } else {
+            td.className = 'spacer';
+          }
         } else {
           const cellId = col + r;
           const isTarget = loc && loc.rack === cellId;
@@ -243,8 +247,8 @@ function renderWarehouseMap(targetPart) {
 
 function preprocessImage(file, num) {
   return new Promise((resolve) => {
-const img = new Image();
-img.onload = () => {
+    const img = new Image();
+    img.onload = () => {
 const canvas = document.createElement('canvas');
 const ctx = canvas.getContext('2d');
 const maxDim = 2200;
