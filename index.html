@@ -156,19 +156,19 @@ let list1 = [];
 let list2 = [];
 let checkedSet = new Set();
 
-// レイアウト図の描画とハイライト更新
+// レイアウト図の描画とハイライト更新（手入力時もマップ表示）
 function renderWarehouseMap(targetPart) {
   const mapCard = document.getElementById('mapCard');
   const container = document.getElementById('warehouseMap');
 
-  if (list1.length === 0) {
+  const normalizedTarget = targetPart ? targetPart.trim().toUpperCase() : '';
+  const loc = normalizedTarget ? PART_LOCATIONS[normalizedTarget] : null;
+
+  if (list1.length === 0 && !loc) {
     mapCard.style.display = 'none';
     return;
   }
   mapCard.style.display = 'block';
-
-  const normalizedTarget = targetPart ? targetPart.trim().toUpperCase() : '';
-  const loc = normalizedTarget ? PART_LOCATIONS[normalizedTarget] : null;
 
   // 同じ棚にある複数の段数をすべて集約（重複排除＆昇順ソート）
   const rackShelvesSet = {};
@@ -245,8 +245,8 @@ function renderWarehouseMap(targetPart) {
             td.textContent = shelvesText;
           }
         }
-        tr.appendChild(td);
-      });
+tr.appendChild(td);
+});
 table.appendChild(tr);
 }
 if (bIdx < RACK_BLOCKS.length - 1) {
@@ -544,10 +544,8 @@ function manualCheck() {
 const c1 = document.getElementById('code1').value.trim().toUpperCase();
 const c2 = document.getElementById('code2').value.trim().toUpperCase();
 const resEl = document.getElementById('result');
-if (list1.length > 0) {
 renderWarehouseMap(c1);
-}
-// 7桁以上の数字、または英数字品番が2つ揃った場合のみ照合結果を表示
+// 6文字以上の品番が2つ揃った場合のみ照合結果を表示
 if (c1.length >= 6 && c2.length >= 6) {
 if (c1 === c2) {
 resEl.textContent = '⭕ 一致 (OK) : ' + c1;
