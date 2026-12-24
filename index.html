@@ -24,15 +24,15 @@
   input[type="file"] { display: none; }
   .preview-wrap { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
   .preview { max-width: 48%; max-height: 150px; object-fit: contain; border-radius: 6px; display: none; border: 1px solid #ddd; }
-  .num-input { width: 100%; font-size: 1.8rem; font-weight: bold; text-align: center; letter-spacing: 0.2em; padding: 10px; margin-top: 10px; border: 2px solid #ccc; border-radius: 8px; box-sizing: border-box; }
+  .num-input { width: 100%; font-size: 1.5rem; font-weight: bold; text-align: center; letter-spacing: 0.1em; padding: 10px; margin-top: 10px; border: 2px solid #ccc; border-radius: 8px; box-sizing: border-box; text-transform: uppercase; }
   .candidates { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 8px; }
-  .cand-btn { background: #e2e8f0; border: 1px solid #94a3b8; border-radius: 6px; padding: 6px 10px; font-size: 1rem; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+  .cand-btn { background: #e2e8f0; border: 1px solid #94a3b8; border-radius: 6px; padding: 6px 10px; font-size: 0.95rem; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 6px; }
   .cand-btn.checked { background: #dcfce7; border-color: #86efac; color: #166534; }
   .cand-btn.matched { background: #22c55e; color: #fff; border-color: #16a34a; }
   .loc-tag { background: #fef08a; color: #854d0e; font-size: 0.8rem; padding: 2px 6px; border-radius: 4px; border: 1px solid #eab308; }
   .cand-btn.matched .loc-tag { background: #fff; color: #166534; border-color: #fff; }
   .status { font-size: 0.85rem; color: #666; text-align: center; margin-top: 6px; min-height: 1.2em; font-weight: bold; }
-  .result-box { text-align: center; padding: 20px; border-radius: 12px; font-size: 1.5rem; font-weight: bold; margin-top: 16px; background: #e2e8f0; color: #475569; }
+  .result-box { text-align: center; padding: 20px; border-radius: 12px; font-size: 1.4rem; font-weight: bold; margin-top: 16px; background: #e2e8f0; color: #475569; }
   .ok { background: #dcfce7; color: #166534; border: 2px solid #22c55e; }
   .ng { background: #fee2e2; color: #991b1b; border: 2px solid #ef4444; }
   .reset-btn { width: 100%; padding: 12px; margin-top: 16px; background: #64748b; color: #fff; border: none; border-radius: 8px; font-size: 1rem; font-weight: bold; }
@@ -63,7 +63,7 @@
     <img id="crop1" class="preview" title="読み取り範囲">
   </div>
   <div id="status1" class="status">待機中</div>
-  <input type="tel" id="code1" class="num-input" maxlength="7" placeholder="-------" oninput="manualCheck()">
+  <input type="text" id="code1" class="num-input" maxlength="15" placeholder="品番を入力/選択" oninput="manualCheck()">
   <div id="cand1" class="candidates"></div>
 </div>
 
@@ -81,7 +81,7 @@
     <img id="crop2" class="preview" title="読み取り範囲">
   </div>
   <div id="status2" class="status">待機中</div>
-  <input type="tel" id="code2" class="num-input" maxlength="7" placeholder="-------" oninput="manualCheck()">
+  <input type="text" id="code2" class="num-input" maxlength="15" placeholder="品番を入力/選択" oninput="manualCheck()">
   <div id="cand2" class="candidates"></div>
 </div>
 
@@ -93,6 +93,7 @@
 <script>
 // 部品マスターデータ（parts.csvから自動読み込み）
 let PART_LOCATIONS = {};
+let ALPHA_PARTS = []; // アルファベットを含むマスター品番リスト
 
 // 起動時にparts.csvを読み込む
 async function loadPartsCSV() {
@@ -105,28 +106,36 @@ async function loadPartsCSV() {
     const text = await response.text();
     const lines = text.split(/\r?\n/);
     const map = {};
+    const alphaList = [];
     let count = 0;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
       if (!line) continue;
-      const cols = line.split(',');
+      const cols = line.split(/[,;\t]+/);
       if (cols.length < 3) continue;
 
-      const part = cols[0].trim().replace(/^["']|["']$/g, '');
+      const part = cols[0].trim().replace(/^["']|["']$/g, '').toUpperCase();
       const rack = cols[1].trim().replace(/^["']|["']$/g, '').toUpperCase();
       const shelf = cols[2].trim().replace(/^["']|["']$/g, '');
 
-      // 1行目のヘッダー行（Part Numberなど）はスキップ
-      if (i === 0 && isNaN(Number(part))) continue;
+      // 1行目のヘッダー行はスキップ
+      if (i === 0 && (part.includes('PART') || part.includes('品番'))) continue;
 
       if (part && rack && shelf) {
         map[part] = { rack: rack, shelf: shelf };
+        if (/[A-Z]/.test(part)) {
+          alphaList.push(part);
+        }
         count++;
       }
     }
 
+    // 長い品番から先にマッチさせるため文字数降順でソート
+    alphaList.sort((a, b) => b.length - a.length);
     PART_LOCATIONS = map;
+    ALPHA_PARTS = alphaList;
+
     statusEl.textContent = '棚データ読み込み完了（' + count + '件）';
     statusEl.style.color = '#166534';
   } catch (err) {
@@ -137,7 +146,7 @@ async function loadPartsCSV() {
 
 window.addEventListener('DOMContentLoaded', loadPartsCSV);
 
-// 倉庫レイアウト定義（numPos: 行番号を配置する列インデックス）
+// 倉庫レイアウト定義（B, A列を8段に変更済み）
 const RACK_BLOCKS = [
   { cols: [null, null, 'B', 'A'], rows: 8, numPos: 1 },
   { cols: [null, null, 'D', 'C'], rows: 6, numPos: 1 },
@@ -160,7 +169,8 @@ function renderWarehouseMap(targetPart) {
   }
   mapCard.style.display = 'block';
 
-  const loc = targetPart ? PART_LOCATIONS[targetPart] : null;
+  const normalizedTarget = targetPart ? targetPart.trim().toUpperCase() : '';
+  const loc = normalizedTarget ? PART_LOCATIONS[normalizedTarget] : null;
 
   // 同じ棚にある複数の段数をすべて集約（重複排除＆昇順ソート）
   const rackShelvesSet = {};
@@ -184,7 +194,6 @@ function renderWarehouseMap(targetPart) {
   const table = document.createElement('table');
   table.className = 'rack-grid';
 
-  // 列幅の均等調整（左番号列 + 4列）
   const colgroup = document.createElement('colgroup');
   const widths = ['24px', '28%', '16%', '28%', '28%'];
   widths.forEach(w => {
@@ -232,34 +241,31 @@ function renderWarehouseMap(targetPart) {
           const shelvesText = listLocMap[cellId];
           if (isTarget) {
             td.className = 'target-cell';
-            td.textContent = shelvesText || loc.shelf;
-          } else if (shelvesText) {
-            td.className = 'in-list-cell';
-            td.textContent = shelvesText;
-          }
-        }
-        tr.appendChild(td);
-      });
-      table.appendChild(tr);
-    }
-
-    if (bIdx < RACK_BLOCKS.length - 1) {
-      const gapTr = document.createElement('tr');
-      gapTr.className = 'block-gap';
-      const gapTd = document.createElement('td');
-      gapTd.colSpan = 5;
-      gapTr.appendChild(gapTd);
-      table.appendChild(gapTr);
-    }
-  });
-
-  container.appendChild(table);
+td.textContent = shelvesText || loc.shelf;
+} else if (shelvesText) {
+td.className = 'in-list-cell';
+td.textContent = shelvesText;
 }
-
+}
+tr.appendChild(td);
+});
+table.appendChild(tr);
+}
+if (bIdx < RACK_BLOCKS.length - 1) {
+const gapTr = document.createElement('tr');
+gapTr.className = 'block-gap';
+const gapTd = document.createElement('td');
+gapTd.colSpan = 5;
+gapTr.appendChild(gapTd);
+table.appendChild(gapTr);
+}
+});
+container.appendChild(table);
+}
 function preprocessImage(file, num) {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
+return new Promise((resolve) => {
+const img = new Image();
+img.onload = () => {
 const canvas = document.createElement('canvas');
 const ctx = canvas.getContext('2d');
 const maxDim = 2200;
@@ -404,59 +410,66 @@ langPath: '.',
 corePath: './tesseract-core.wasm.js',
 gzip: false
 });
+// 不要ノイズを排除しつつ、7桁数字＆英数字マスター品番を抽出する関数
 const extractCodes = (rawText) => {
 const found = [];
 const lines = rawText.split('\n');
 for (const line of lines) {
-const direct = line.match(/\d+/g) || [];
-direct.forEach(chunk => {
-if (chunk.length === 7) found.push(chunk);
-else if (num === 1 && (chunk.length === 8 || chunk.length === 9)) {
-found.push(chunk.slice(-7));
+const upperLine = line.toUpperCase();
+// OCRの誤認識（ハイフンが長音や別記号になる等）を正規化
+const normalizedLine = upperLine.replace(/[—–−―]/g, '-');
+const compactLine = normalizedLine.replace(/\s+/g, '');
+// 1. parts.csv に登録されているアルファベット混じり品番を優先チェック
+for (const alphaPart of ALPHA_PARTS) {
+if (normalizedLine.includes(alphaPart) || compactLine.includes(alphaPart)) {
+found.push(alphaPart);
 }
-});
-const spaced = line.match(/(?:\d\s*){7}/g) || [];
-spaced.forEach(s => {
-const cleaned = s.replace(/\s+/g, '');
-if (cleaned.length === 7) found.push(cleaned);
+}
+// 2. 前後に数字や英字が続いていない「独立した7桁の数字」を抽出
+// （末尾L付き品番がすでに抽出済みの場合は重複追加しない）
+const exactMatches = normalizedLine.match(/(?<![0-9A-Z-])\d{7}(?![0-9A-Z-])/g) || [];
+exactMatches.forEach(code => {
+if (!found.includes(code + 'L')) {
+found.push(code);
+}
 });
 }
 return [...new Set(found)];
 };
-let exactSeven = [];
-let allRawChunks = [];
+let extracted = [];
+let allRawTokens = [];
 if (num === 2) {
 await worker.setParameters({
-tessedit_char_whitelist: '0123456789',
+tessedit_char_whitelist: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-',
 tessedit_pageseg_mode: '11',
 });
 let res = await worker.recognize(processedDataUrl);
-exactSeven = extractCodes(res.data.text);
-allRawChunks = res.data.text.match(/\d+/g) || [];
-if (exactSeven.length === 0) {
+extracted = extractCodes(res.data.text);
+allRawTokens = res.data.text.toUpperCase().match(/[0-9A-Z-]{4,}/g) || [];
+if (extracted.length === 0) {
 await worker.setParameters({
-tessedit_char_whitelist: '0123456789',
+tessedit_char_whitelist: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-',
 tessedit_pageseg_mode: '6',
 });
 res = await worker.recognize(processedDataUrl);
-exactSeven = extractCodes(res.data.text);
-allRawChunks = allRawChunks.concat(res.data.text.match(/\d+/g) || []);
+extracted = extractCodes(res.data.text);
+allRawTokens = allRawTokens.concat(res.data.text.toUpperCase().match(/[0-9A-Z-]{4,}/g) || []);
 }
 } else {
 await worker.setParameters({
 tessedit_pageseg_mode: '6',
 });
 const res = await worker.recognize(processedDataUrl);
-exactSeven = extractCodes(res.data.text);
-allRawChunks = res.data.text.match(/\d+/g) || [];
+extracted = extractCodes(res.data.text);
+allRawTokens = res.data.text.toUpperCase().match(/[0-9A-Z-]{4,}/g) || [];
 }
 await worker.terminate();
-if (num === 1) list1 = exactSeven;
-if (num === 2) list2 = exactSeven;
-if (exactSeven.length > 0) {
-codeEl.value = exactSeven[0];
+if (num === 1) list1 = extracted;
+if (num === 2) list2 = extracted;
+if (extracted.length > 0) {
+codeEl.value = extracted[0];
 updateStatus(num);
-exactSeven.forEach(val => {
+extracted.forEach(val => {
 const btn = document.createElement('button');
 btn.className = 'cand-btn';
 btn.dataset.val = val;
@@ -479,11 +492,11 @@ manualCheck();
 candEl.appendChild(btn);
 });
 if (num === 1) {
-renderWarehouseMap(exactSeven[0]);
+renderWarehouseMap(extracted[0]);
 }
 } else {
-const rawDigits = allRawChunks.join(', ');
-statusEl.textContent = '7桁なし (検出: ' + (rawDigits || 'なし') + ')';
+const rawPreview = [...new Set(allRawTokens)].slice(0, 5).join(', ');
+statusEl.textContent = '該当品番なし (検出: ' + (rawPreview || 'なし') + ')';
 }
 } catch (e) {
 statusEl.textContent = 'エラー詳細: ' + (e.message || e);
@@ -495,7 +508,7 @@ const statusEl = document.getElementById('status' + num);
 if (num === 1 && list1.length > 0) {
 statusEl.textContent = list1.length + '件検出（✅ ' + checkedSet.size + ' / ' + list1.length + '件 照合済）';
 } else if (num === 2 && list2.length > 0) {
-statusEl.textContent = list2.length + '件の7桁を検出';
+statusEl.textContent = list2.length + '件の品番を検出';
 }
 }
 function refreshBadges() {
@@ -530,13 +543,14 @@ b.classList.add('matched');
 manualCheck();
 }
 function manualCheck() {
-const c1 = document.getElementById('code1').value;
-const c2 = document.getElementById('code2').value;
+const c1 = document.getElementById('code1').value.trim().toUpperCase();
+const c2 = document.getElementById('code2').value.trim().toUpperCase();
 const resEl = document.getElementById('result');
 if (list1.length > 0) {
 renderWarehouseMap(c1);
 }
-if (c1.length === 7 && c2.length === 7) {
+// 7桁以上の数字、または英数字品番が2つ揃った場合に照合
+if (c1.length >= 6 && c2.length >= 6) {
 if (c1 === c2) {
 resEl.textContent = '⭕ 一致 (OK) : ' + c1;
 resEl.className = 'result-box ok';
@@ -549,7 +563,7 @@ resEl.textContent = '❌ 不一致 (NG)';
 resEl.className = 'result-box ng';
 }
 } else {
-resEl.textContent = '7桁の数字を2つ揃えてください';
+resEl.textContent = '2つの品番を揃えてください';
 resEl.className = 'result-box';
 }
 }
