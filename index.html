@@ -427,7 +427,7 @@ const extractCodes = (rawText) => {
     }
 
     // 2. ラベル（2枚目）で「PO」の行は注文番号なので除外する
-    if (num === 2 && /P[O0][#H:]/.test(compactLine)) {
+    if (num === 2 && /P[O0][#HS:]/.test(compactLine)) {
       continue;
     }
 
