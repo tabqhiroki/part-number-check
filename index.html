@@ -410,29 +410,37 @@ gzip: false
 });
 // 不要ノイズを排除しつつ、7桁数字＆英数字マスター品番を抽出する関数
 const extractCodes = (rawText) => {
-const found = [];
-const lines = rawText.split('\n');
-for (const line of lines) {
-const upperLine = line.toUpperCase();
-// OCRの誤認識（ハイフンが長音や別記号になる等）を正規化
-const normalizedLine = upperLine.replace(/[—–−―]/g, '-');
-const compactLine = normalizedLine.replace(/\s+/g, '');
-// 1. parts.csv に登録されているアルファベット混じり品番を優先チェック
-for (const alphaPart of ALPHA_PARTS) {
-if (normalizedLine.includes(alphaPart) || compactLine.includes(alphaPart)) {
-found.push(alphaPart);
-}
-}
-// 2. 前後に数字や英字が続いていない「独立した7桁の数字」を抽出
-// （末尾L付き品番がすでに抽出済みの場合は重複追加しない）
-const exactMatches = normalizedLine.match(/(?<![0-9A-Z-])\d{7}(?![0-9A-Z-])/g) || [];
-exactMatches.forEach(code => {
-if (!found.includes(code + 'L')) {
-found.push(code);
-}
-});
-}
-return [...new Set(found)];
+  const found = [];
+  const lines = rawText.split('\n');
+
+  for (const line of lines) {
+    const upperLine = line.toUpperCase();
+    // OCRの誤認識（長音などをハイフンに統一）
+    const normalizedLine = upperLine.replace(/[—–−―]/g, '-');
+    const compactLine = normalizedLine.replace(/\s+/g, '');
+
+    // 1. parts.csv に登録されているアルファベット混じり品番を優先チェック
+    for (const alphaPart of ALPHA_PARTS) {
+      if (normalizedLine.includes(alphaPart) || compactLine.includes(alphaPart)) {
+        found.push(alphaPart);
+      }
+    }
+
+    // 2. ラベル（2枚目）で「PO」の行は注文番号なので除外する
+    if (num === 2 && /P[O0][#H:]/.test(compactLine)) {
+      continue;
+    }
+
+    // 3. 前後に「数字」が続いていない7桁の数字を抽出
+    // （#や罫線が英字・ハイフンに誤認識されてくっついても数字部分だけ抜けるように緩和）
+    const exactMatches = normalizedLine.match(/(?<!\d)\d{7}(?!\d)/g) || [];
+    exactMatches.forEach(code => {
+      if (!found.includes(code + 'L')) {
+        found.push(code);
+      }
+    });
+  }
+  return [...new Set(found)];
 };
 let extracted = [];
 let allRawTokens = [];
